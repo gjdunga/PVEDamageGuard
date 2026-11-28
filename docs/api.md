@@ -187,7 +187,7 @@ public enum NpcCategory
     RealPlayer,     // human player
     HumanNpc,       // BasePlayer.IsNpc, ScientistNPC, HumanNPCNew, vendor guards, Tutorial/Frontier, future
     AnimalNpc,      // BaseNpc (bears, wolves, boars, zombies, scarecrows)
-    VehicleNpc,     // BaseHelicopter, BradleyAPC, their projectiles
+    VehicleNpc,     // PatrolHelicopter, BradleyAPC, their projectiles
     OwnedTrap,      // player-owned trap (auto-turret, shotgun trap, flame turret)
     Building,       // BuildingBlock, Door
     Deployable,     // player-owned DecayEntity
