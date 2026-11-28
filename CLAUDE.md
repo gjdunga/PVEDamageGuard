@@ -28,3 +28,10 @@ wolf-paw listing icon, and the Codefling listing generator:
   and confirm it is marked **Latest**.
 
 When in doubt, the standard repo's `STANDARD.md` is authoritative.
+
+## Release signing
+- Follow the user-level code signing rules; all commits and tags are signed.
+- Release tag: git tag -s vX.Y.Z -m "PVEDamage Guard vX.Y.Z"
+- Artifacts: sha256sum dist/* > SHA256SUMS && gpg --clearsign SHA256SUMS
+- Ship SHA256SUMS and SHA256SUMS.asc with every release alongside the artifacts.
+- Before pushing a release tag, verify: git tag -v vX.Y.Z and gpg --verify SHA256SUMS.asc
