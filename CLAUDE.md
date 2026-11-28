@@ -24,14 +24,16 @@ wolf-paw listing icon, and the Codefling listing generator:
   + a private repo (see the standard); these stay free/GPL.
 - **Listings:** regenerate `CODEFLING.md` via the vendored `tools/make-listing.py`
   on each release.
-- **Release:** tag `vX.Y.Z` → the release workflow drafts a GitHub release; publish it
-  and confirm it is marked **Latest**.
+- **Release:** add the `## [X.Y.Z]` CHANGELOG entry, then `make release VERSION=X.Y.Z`
+  (bumps, signs, builds `dist/`, signed commit + tag, verifies; never pushes). Only when
+  the user says to: `make publish VERSION=X.Y.Z` (pushes, drafts the GitHub release).
+  Publish the draft and confirm it is marked **Latest**. CI does not create releases.
 
 When in doubt, the standard repo's `STANDARD.md` is authoritative.
 
 ## Release signing
 - Follow the user-level code signing rules; all commits and tags are signed.
 - Release tag: git tag -s vX.Y.Z -m "PVEDamage Guard vX.Y.Z"
-- Artifacts: sha256sum dist/* > SHA256SUMS && gpg --clearsign SHA256SUMS
+- Artifacts: (cd dist && sha256sum -- * > SHA256SUMS && gpg --clearsign SHA256SUMS) (bare names so `sha256sum -c` works on downloads)
 - Ship SHA256SUMS and SHA256SUMS.asc with every release alongside the artifacts.
-- Before pushing a release tag, verify: git tag -v vX.Y.Z and gpg --verify SHA256SUMS.asc
+- Before pushing a release tag, verify: git tag -v vX.Y.Z and gpg --verify dist/SHA256SUMS.asc

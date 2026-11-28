@@ -3,6 +3,8 @@
 # Quick start:
 #   make references-managed   # one-time: download Oxide/Rust reference DLLs
 #   make build                # type-check the plugin against them
+#   make release VERSION=x.y.z   # signed release, local only (see tools/release.sh)
+#   make publish VERSION=x.y.z   # push + draft GitHub release
 #
 # On Windows, use tools/fetch-references.ps1 + `dotnet build` directly.
 
@@ -11,7 +13,7 @@ CSPROJ := build/PVEDamageGuard.csproj
 CONFIG ?= Release
 
 .DEFAULT_GOAL := build
-.PHONY: all build references references-managed clean rebuild help
+.PHONY: all build references references-managed clean rebuild help release publish
 
 all: build ## Alias for build
 
@@ -33,3 +35,11 @@ clean: ## Remove build outputs (keeps downloaded references)
 	rm -rf build/bin build/obj
 
 rebuild: clean build ## Clean then build
+
+release: ## Bump to VERSION, sign, build dist/, signed commit + tag (no push)
+	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z"; exit 2; }
+	tools/release.sh prepare $(VERSION)
+
+publish: ## Push branch + tag and create a draft GitHub release from dist/
+	@test -n "$(VERSION)" || { echo "usage: make publish VERSION=x.y.z"; exit 2; }
+	tools/release.sh publish $(VERSION)
