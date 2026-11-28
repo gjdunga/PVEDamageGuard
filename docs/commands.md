@@ -129,7 +129,7 @@ If an NPC damages this building: NpcToStructure default 0.50x, Building grade mu
 
 Example output, aiming at a patrol heli with rule matrix enabled:
 ```
-Target: patrolhelicopter (type=BaseHelicopter) classified as VehicleNpc, subtype=PatrolHelicopter
+Target: patrolhelicopter (type=PatrolHelicopter) classified as VehicleNpc, subtype=PatrolHelicopter
 Distance: 87.2m
 Hour: 14 (Game). Global TOD multiplier: 1.00x
 Active context: 'AtPvpEvent'

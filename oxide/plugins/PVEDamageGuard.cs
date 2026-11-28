@@ -15,7 +15,7 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-    [Info("PVE Damage Guard", "Gabriel Dungan (DunganSoft Technologies)", "3.0.1")]
+    [Info("PVE Damage Guard", "Gabriel Dungan (DunganSoft Technologies)", "3.0.2")]
     [Description("Future-proof NPC classifier, declarative rule matrix, per-attacker/per-victim damage scaling, time-of-day modifiers, ZoneManager / RaidableBases / Convoy / Armored Train context switching, reflect-as-a-service, Discord webhook output, Damage Control config import, preset configurations, config validation, classification cache, hook timing telemetry, Carbon framework support, in-game CUI admin panel with live-streaming Logging and paginated History tabs, per-player damage statistics, and per-event context overrides for PVE Rust servers.")]
     public class PVEDamageGuard : CovalencePlugin
     {
@@ -158,7 +158,10 @@ namespace Oxide.Plugins
         {
             public ulong NetId;
             public string EventType;
-            public Vector3 Position;
+            public BaseEntity Entity;
+            // Live position: heli / cargo / Bradley move, so the spawn point is not where the event is.
+            // Destroyed entity -> infinity, which never falls inside a proximity radius.
+            public Vector3 Position => Entity != null ? Entity.transform.position : Vector3.positiveInfinity;
             public DateTime SeenAt;
         }
 
@@ -325,6 +328,7 @@ namespace Oxide.Plugins
             // their own structures regardless of authorization) can flip this on.
             public bool NeverReflectStructureDamage = false;
 
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
             public Dictionary<string, float> NpcToPlayerScaling = new Dictionary<string, float>
             {
                 ["Default"]   = 0.5f,
@@ -342,6 +346,7 @@ namespace Oxide.Plugins
 
             public Dictionary<string, float> PerAttackerStructureScaling = new Dictionary<string, float>();
 
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
             public Dictionary<string, float> BuildingGradeMultipliers = new Dictionary<string, float>
             {
                 ["Twigs"]   = 1.0f,
@@ -351,6 +356,7 @@ namespace Oxide.Plugins
                 ["TopTier"] = 1.0f
             };
 
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
             public Dictionary<string, Dictionary<string, float>> PerVictimSubtypeScaling = new Dictionary<string, Dictionary<string, float>>
             {
                 ["Bear"]            = new Dictionary<string, float> { ["Default"] = 1.0f },
@@ -373,6 +379,7 @@ namespace Oxide.Plugins
 
             public string TimeOfDaySource = "Game";
 
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
             public Dictionary<string, float[]> TimeOfDayMultipliers = new Dictionary<string, float[]>
             {
                 [TodGlobal]         = new float[] {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1},
@@ -431,6 +438,7 @@ namespace Oxide.Plugins
 
             public string DefaultContext = "Default";
 
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
             public Dictionary<string, ContextConfig> Contexts = new Dictionary<string, ContextConfig>
             {
                 ["Default"] = new ContextConfig
@@ -502,6 +510,7 @@ namespace Oxide.Plugins
         {
             public bool Enabled = true;
 
+            [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
             public Dictionary<string, string> ZoneFlagToContext = new Dictionary<string, string>
             {
                 ["pvp"] = "AtPvpEvent"
@@ -649,7 +658,13 @@ namespace Oxide.Plugins
                     }
                     catch { /* fall through to default */ }
                 }
-                PrintWarning("Config file is corrupt, regenerating default. Old file kept as .jsonError");
+                var configPath = Path.Combine(Interface.Oxide.ConfigDirectory, "PVEDamageGuard.json");
+                try
+                {
+                    if (File.Exists(configPath)) File.Copy(configPath, configPath + "Error", true);
+                    PrintWarning($"Config file is corrupt, regenerating default. Old file kept as {configPath}Error");
+                }
+                catch (Exception e) { PrintWarning($"Config file is corrupt and could not be backed up ({e.Message}); regenerating default."); }
                 LoadDefaultConfig();
             }
             SaveConfig();
@@ -660,51 +675,15 @@ namespace Oxide.Plugins
         private void RebuildCaches()
         {
             // v2.0.1 - clean up accumulated duplicates from the v1.7.3-v2.0.0
-            // ObjectCreationHandling.Auto append bug. Operates in-place; preserves order.
+            // ObjectCreationHandling.Auto append bug. Preserves order.
             bool anyDuplicatesRemoved = false;
-            if (_config.EnvironmentalDamageTypes != null)
-            {
-                var deduped = new List<string>(_config.EnvironmentalDamageTypes.Count);
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var s in _config.EnvironmentalDamageTypes)
-                    if (seen.Add(s)) deduped.Add(s);
-                if (deduped.Count != _config.EnvironmentalDamageTypes.Count)
-                {
-                    Puts($"Deduped EnvironmentalDamageTypes: {_config.EnvironmentalDamageTypes.Count} -> {deduped.Count} entries (accumulated dupes from older versions).");
-                    _config.EnvironmentalDamageTypes = deduped;
-                    anyDuplicatesRemoved = true;
-                }
-            }
-            if (_config.RuleMatrix?.ContextProviders?.EventTracker?.Events != null)
-            {
-                var lst = _config.RuleMatrix.ContextProviders.EventTracker.Events;
-                var deduped = new List<string>(lst.Count);
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var s in lst) if (seen.Add(s)) deduped.Add(s);
-                if (deduped.Count != lst.Count)
-                {
-                    Puts($"Deduped EventTracker.Events: {lst.Count} -> {deduped.Count} entries.");
-                    _config.RuleMatrix.ContextProviders.EventTracker.Events = deduped;
-                    anyDuplicatesRemoved = true;
-                }
-            }
-            if (_config.RuleMatrix?.ContextProviders?.GlobalEventTriggers?.Events != null)
-            {
-                var lst = _config.RuleMatrix.ContextProviders.GlobalEventTriggers.Events;
-                var deduped = new List<string>(lst.Count);
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var s in lst) if (seen.Add(s)) deduped.Add(s);
-                if (deduped.Count != lst.Count)
-                {
-                    Puts($"Deduped GlobalEventTriggers.Events: {lst.Count} -> {deduped.Count} entries.");
-                    _config.RuleMatrix.ContextProviders.GlobalEventTriggers.Events = deduped;
-                    anyDuplicatesRemoved = true;
-                }
-            }
-            if (anyDuplicatesRemoved)
-            {
-                SaveConfig();
-            }
+            _config.EnvironmentalDamageTypes = Dedupe(_config.EnvironmentalDamageTypes ?? new List<string>(), "EnvironmentalDamageTypes", ref anyDuplicatesRemoved);
+            var cp = _config.RuleMatrix?.ContextProviders;
+            if (cp?.EventTracker != null)
+                cp.EventTracker.Events = Dedupe(cp.EventTracker.Events, "EventTracker.Events", ref anyDuplicatesRemoved);
+            if (cp?.GlobalEventTriggers != null)
+                cp.GlobalEventTriggers.Events = Dedupe(cp.GlobalEventTriggers.Events, "GlobalEventTriggers.Events", ref anyDuplicatesRemoved);
+            if (anyDuplicatesRemoved) SaveConfig();
 
             _envDamageTypes.Clear();
             foreach (var s in _config.EnvironmentalDamageTypes)
@@ -751,6 +730,40 @@ namespace Oxide.Plugins
             _ruleMatrixEnabled = _config.RuleMatrix != null && _config.RuleMatrix.Enabled
                               && _config.RuleMatrix.Contexts != null
                               && _config.RuleMatrix.Contexts.Count > 0;
+
+            // Pre-parse rules once so the damage hook does dictionary lookups instead of
+            // re-normalizing every rule key and re-parsing the action string on every hit.
+            // Key = NormalizeKey(rule key); first valid entry wins, invalid actions are skipped
+            // (ValidateConfig reports them).
+            _compiledRules.Clear();
+            if (_config.RuleMatrix?.Contexts != null)
+            {
+                foreach (var ctx in _config.RuleMatrix.Contexts)
+                {
+                    var compiled = new Dictionary<string, RuleAction>();
+                    if (ctx.Value?.Rules != null)
+                        foreach (var rule in ctx.Value.Rules)
+                        {
+                            var key = NormalizeKey(rule.Key);
+                            var action = ParseRuleAction(rule.Value);
+                            if (action != null && !compiled.ContainsKey(key)) compiled[key] = action;
+                        }
+                    _compiledRules[ctx.Key] = compiled;
+                }
+            }
+        }
+
+        // Context name -> normalized rule key -> parsed action. Rebuilt by RebuildCaches.
+        private readonly Dictionary<string, Dictionary<string, RuleAction>> _compiledRules = new Dictionary<string, Dictionary<string, RuleAction>>();
+
+        private List<string> Dedupe(List<string> list, string label, ref bool changed)
+        {
+            if (list == null) return null;
+            var deduped = list.Distinct(StringComparer.Ordinal).ToList();
+            if (deduped.Count == list.Count) return list;
+            Puts($"Deduped {label}: {list.Count} -> {deduped.Count} entries (accumulated dupes from older versions).");
+            changed = true;
+            return deduped;
         }
 
         #endregion
@@ -772,18 +785,19 @@ namespace Oxide.Plugins
             LoadPlayerStats();
             timer.Every(60f, SavePlayerStats);
             timer.Every(2f, RefreshOpenCuiPanels);
-            // Seed event tracker with currently-spawned event entities
-            if (_ruleMatrixEnabled && _config.RuleMatrix.ContextProviders.EventTracker.Enabled)
-            {
-                foreach (var entity in BaseNetworkable.serverEntities)
-                {
-                    var be = entity as BaseEntity;
-                    if (be == null) continue;
-                    TryTrackEvent(be);
-                }
-            }
+            SeedEventTracker();
             Puts($"PVE Damage Guard v{Version} loaded. Reflect={_config.ReflectPvpEnabled}, NPC->Structure default={_config.NpcToStructureScaling:F2}x, Features: TOD={_todEnabled}, VictimSub={_victimScalingEnabled}, BuildingGrade={_buildingGradeEnabled}, PerAttackerStruct={_perAttackerStructureEnabled}, RuleMatrix={_ruleMatrixEnabled}, Logging={_config.Logging}, YieldToTruePVE={_yieldToTruePve}");
             if (_ruleMatrixEnabled) Puts($"Rule matrix: {_config.RuleMatrix.Contexts.Count} contexts, default='{_config.RuleMatrix.DefaultContext}'. Tracked events: {_activeEvents.Count}.");
+        }
+
+        // Track event entities that already exist (load, or RuleMatrix enabled by /pdg reload);
+        // OnEntitySpawned only sees new ones.
+        private void SeedEventTracker()
+        {
+            _activeEvents.Clear();
+            if (!_ruleMatrixEnabled) return;
+            foreach (var entity in BaseNetworkable.serverEntities)
+                if (entity is BaseEntity be) TryTrackEvent(be);
         }
 
         private void DetectCompanions()
@@ -844,7 +858,7 @@ namespace Oxide.Plugins
 
             string type = null;
             if (entity is BradleyAPC && et.Events.Contains("BradleyAPC")) type = "BradleyAPC";
-            else if (entity is BaseHelicopter && et.Events.Contains("BaseHelicopter")) type = "BaseHelicopter";
+            else if (entity is PatrolHelicopter && et.Events.Contains("BaseHelicopter")) type = "BaseHelicopter";
             else if (entity is CargoShip && et.Events.Contains("CargoShip")) type = "CargoShip";
 
             if (type == null) return;
@@ -853,7 +867,7 @@ namespace Oxide.Plugins
             {
                 NetId = entity.net.ID.Value,
                 EventType = type,
-                Position = entity.transform.position,
+                Entity = entity,
                 SeenAt = DateTime.UtcNow,
             };
         }
@@ -1355,47 +1369,22 @@ namespace Oxide.Plugins
             candidates.Add(MakeKey("*", vCat));
             candidates.Add(MakeKey("*", "*"));
 
-            var visited = new HashSet<string>();
+            // Walk the Inherits chain; the depth bound stops cycles (ValidateConfig reports them).
             string name = context;
-            while (name != null && visited.Add(name))
+            for (int depth = 0; name != null && depth <= _config.RuleMatrix.Contexts.Count; depth++)
             {
                 if (!_config.RuleMatrix.Contexts.TryGetValue(name, out var ctx) || ctx == null) break;
-                if (ctx.Rules != null)
-                {
+                if (_compiledRules.TryGetValue(name, out var rules))
                     foreach (var cand in candidates)
-                    {
-                        if (TryMatchRule(ctx.Rules, cand, out var actionStr))
-                        {
-                            var parsed = ParseRuleAction(actionStr);
-                            if (parsed != null) return parsed;
-                        }
-                    }
-                }
+                        if (rules.TryGetValue(cand, out var action)) return action;
                 name = ctx.Inherits;
             }
 
             return new AllowAction();
         }
 
-        private static string MakeKey(string a, string v) => $"{a} -> {v}";
-
-        // Match a candidate against the rule dict, tolerating various whitespace/case forms.
-        private static bool TryMatchRule(Dictionary<string, string> rules, string candidate, out string actionStr)
-        {
-            actionStr = null;
-            if (rules == null) return false;
-            if (rules.TryGetValue(candidate, out actionStr)) return true;
-            // Tolerant lookup
-            foreach (var kv in rules)
-            {
-                if (NormalizeKey(kv.Key) == NormalizeKey(candidate))
-                {
-                    actionStr = kv.Value;
-                    return true;
-                }
-            }
-            return false;
-        }
+        // Candidate keys are built pre-normalized to match _compiledRules.
+        private static string MakeKey(string a, string v) => NormalizeKey($"{a} -> {v}");
 
         private static string NormalizeKey(string key)
         {
@@ -1609,7 +1598,7 @@ namespace Oxide.Plugins
             // Player -> NPC (vanilla, but per-victim subtype scaling applies)
             if (attackerCat == NpcCategory.RealPlayer
                 && (entity is BaseNpc || (victimPlayer != null && victimPlayer.IsNpc)
-                    || entity is BaseHelicopter || entity is BradleyAPC))
+                    || entity is PatrolHelicopter || entity is BradleyAPC))
             {
                 ApplyPerVictimSubtypeScaling(info, victimSubtype, todGlobal);
                 LogHit(LogLevel.All, "player->npc", info, entity, attackerCat, victimCat, null, "scaled");
@@ -1687,7 +1676,7 @@ namespace Oxide.Plugins
                 result = bp.IsNpc ? NpcCategory.HumanNpc : NpcCategory.RealPlayer;
             else if (entity is NPCPlayer)      result = NpcCategory.HumanNpc;
             else if (entity is BaseNpc)        result = NpcCategory.AnimalNpc;
-            else if (entity is BaseHelicopter) result = NpcCategory.VehicleNpc;
+            else if (entity is PatrolHelicopter) result = NpcCategory.VehicleNpc;
             else if (entity is BradleyAPC)     result = NpcCategory.VehicleNpc;
             else if (entity is BuildingBlock)  result = NpcCategory.Building;
             else if (entity is Door)           result = NpcCategory.Building;
@@ -1711,8 +1700,6 @@ namespace Oxide.Plugins
             }
             _classifyCache[key] = new CachedClassification { Category = cat, Subtype = subtype, HasSubtype = hasSubtype };
         }
-
-        private void CacheInvalidate(ulong key) => _classifyCache.Remove(key);
 
         public string ClassifySubtype(BaseEntity entity)
         {
@@ -1762,7 +1749,7 @@ namespace Oxide.Plugins
 
             string prefab = entity.ShortPrefabName ?? "";
 
-            if (entity is BaseHelicopter) return "PatrolHelicopter";
+            if (entity is PatrolHelicopter) return "PatrolHelicopter";
             if (entity is BradleyAPC)     return "BradleyAPC";
 
             if (entity is BaseNpc)
@@ -1801,7 +1788,7 @@ namespace Oxide.Plugins
             if (init is BasePlayer)     return init;
             if (init is NPCPlayer)      return init;
             if (init is BaseNpc)        return init;
-            if (init is BaseHelicopter) return init;
+            if (init is PatrolHelicopter) return init;
             if (init is BradleyAPC)     return init;
 
             // Player-owned trap attribution (v1.4)
@@ -1822,7 +1809,7 @@ namespace Oxide.Plugins
                 catch { creator = null; }
                 if (creator == null) break;
                 if (creator is BasePlayer || creator is NPCPlayer || creator is BaseNpc
-                    || creator is BaseHelicopter || creator is BradleyAPC)
+                    || creator is PatrolHelicopter || creator is BradleyAPC)
                     return creator;
                 cur = creator;
             }
@@ -1970,16 +1957,6 @@ namespace Oxide.Plugins
             if (s != null) s.DamageTakenFromNpcs += total;
         }
 
-        // Track PvP damage taken (only relevant when PvP is NOT reflected, e.g. AllowTeammateDamage)
-        private void StatsRecordPvpDamageTaken(BasePlayer victim, BasePlayer attacker, float total)
-        {
-            if (victim == null || attacker == null || total <= 0f) return;
-            var sv = GetOrCreateStats(victim);
-            var sa = GetOrCreateStats(attacker);
-            if (sv != null) sv.DamageTakenFromPlayers += total;
-            if (sa != null) sa.DamageDealtToPlayers += total;
-        }
-
         // Track PvP reflect: damage that bounced back to the attacker
         private void StatsRecordReflect(BasePlayer attacker, BasePlayer victim, float total)
         {
@@ -2001,7 +1978,7 @@ namespace Oxide.Plugins
 
             // Player killed an NPC
             if (entity is BaseNpc || (entity is BasePlayer eb && eb.IsNpc) || entity is NPCPlayer
-                || entity is BaseHelicopter || entity is BradleyAPC)
+                || entity is PatrolHelicopter || entity is BradleyAPC)
             {
                 sa.NpcsKilled += 1;
                 return;
@@ -2029,7 +2006,7 @@ namespace Oxide.Plugins
             checks.Add(("typeof(BasePlayer)",     typeof(BasePlayer)     != null, "real players + humanoid NPCs (IsNpc)"));
             checks.Add(("typeof(BaseNpc)",        typeof(BaseNpc)        != null, "animals, zombies, scarecrows"));
             checks.Add(("typeof(NPCPlayer)",      typeof(NPCPlayer)      != null, "legacy NPC humanoids"));
-            checks.Add(("typeof(BaseHelicopter)", typeof(BaseHelicopter) != null, "patrol helicopter"));
+            checks.Add(("typeof(PatrolHelicopter)", typeof(PatrolHelicopter) != null, "patrol helicopter"));
             checks.Add(("typeof(BradleyAPC)",     typeof(BradleyAPC)     != null, "Bradley APC"));
             checks.Add(("typeof(BuildingBlock)",  typeof(BuildingBlock)  != null, "building grade victims"));
             checks.Add(("typeof(Door)",           typeof(Door)           != null, "doors"));
@@ -2222,21 +2199,6 @@ namespace Oxide.Plugins
                 }, CuiContentPanel);
                 y -= lineHeight;
             }
-        }
-
-        private void BuildPlaceholderTabContent(CuiElementContainer container, string title, string message)
-        {
-            container.Add(new CuiLabel
-            {
-                Text = { Text = title, FontSize = 20, Align = TextAnchor.MiddleCenter, Color = CuiAccentColor },
-                RectTransform = { AnchorMin = "0 0.7", AnchorMax = "1 0.85" },
-            }, CuiContentPanel);
-
-            container.Add(new CuiLabel
-            {
-                Text = { Text = message, FontSize = 13, Align = TextAnchor.MiddleCenter, Color = CuiMutedTextColor },
-                RectTransform = { AnchorMin = "0.05 0.5", AnchorMax = "0.95 0.65" },
-            }, CuiContentPanel);
         }
 
         // v1.7 - Logging tab: color-coded recent log lines with level filter row
@@ -3846,7 +3808,12 @@ namespace Oxide.Plugins
             var content = (dw.MessagePrefix ?? string.Empty) + msg;
             if (content.Length > 1900) content = content.Substring(0, 1900) + "...";
 
-            var payload = new Dictionary<string, object> { ["content"] = content };
+            var payload = new Dictionary<string, object>
+            {
+                ["content"] = content,
+                // Messages embed player display names; stop "@everyone"-named players pinging the guild.
+                ["allowed_mentions"] = new Dictionary<string, object> { ["parse"] = new string[0] },
+            };
             if (!string.IsNullOrWhiteSpace(dw.Username))  payload["username"] = dw.Username;
             if (!string.IsNullOrWhiteSpace(dw.AvatarUrl)) payload["avatar_url"] = dw.AvatarUrl;
 
@@ -3984,6 +3951,7 @@ namespace Oxide.Plugins
             RebuildCaches();
             ValidateConfig();
             DetectCompanions();
+            SeedEventTracker();
             if (_configIssues.Count > 0)
                 player.Reply(string.Format(Lang("ConfigReloadedWithIssues", player.Id), _configIssues.Count));
             else
@@ -4286,7 +4254,7 @@ namespace Oxide.Plugins
         private void CmdScale(IPlayer player, string[] args)
         {
             if (args.Length < 3) { player.Reply(Lang("ScaleUsage", player.Id)); return; }
-            if (!float.TryParse(args[2], out var mult) || mult < 0f || mult > 100f)
+            if (!float.TryParse(args[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var mult) || mult < 0f || mult > 100f)
             { player.Reply(Lang("ScaleBadNumber", player.Id)); return; }
             _config.NpcToPlayerScaling[args[1]] = mult;
             SaveConfig();
@@ -4514,7 +4482,7 @@ namespace Oxide.Plugins
         {
             if (!Enum.TryParse<DamageType>(typeArg, true, out var dt))
             { player.Reply(string.Format(Lang("TestFireBadType", player.Id), typeArg)); return; }
-            if (!float.TryParse(amountArg, out var amt) || amt <= 0f)
+            if (!float.TryParse(amountArg, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var amt) || amt <= 0f)
             { player.Reply(Lang("TestFireBadAmount", player.Id)); return; }
 
             var bp = player.Object as BasePlayer;
@@ -4599,7 +4567,7 @@ namespace Oxide.Plugins
 
         #region Lang
 
-        private string Lang(string key, string userId = null, params object[] args)
+        private string Lang(string key, string userId = null)
         {
             return lang.GetMessage(key, this, userId);
         }

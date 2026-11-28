@@ -5,7 +5,7 @@
 > the screenshots and confirm the price before publishing. Regenerate on each release.
 
 - **Title:** PVE Damage Guard
-- **Version:** 3.0.0
+- **Version:** 3.0.2
 - **Price:** Free
 - **Tags:** pve, damage, npc, classifier, reflect, truepve-companion
 - **Compatibility:** Oxide **2.0.0+** (verified 2.0.7423) · also supports **Carbon**
@@ -58,14 +58,45 @@ gpg --verify PVEDamageGuard.cs.asc PVEDamageGuard.cs
 
 Expect: `Good signature from "Gabriel Dungan <gjdunga@gmail.com>"`.
 
-## What's new in 3.0.0
+## What's new in 3.0.2
 
-### Changed
-- Version aligned to a whole-number release (2.0.8 -> 3.0.0). No functional changes.
+### Fixed
+- **Player helicopters were classified as hostile vehicle NPCs.** Since Rust's
+  helicopter rework, minicopters and scrap transport helis derive from
+  `BaseHelicopter`, and the patrol heli is `PatrolHelicopter`. Every `is BaseHelicopter`
+  check (classifier, subtype, root-attacker resolution, stats, event tracker) now
+  checks `PatrolHelicopter`. Before this fix, a player's minicopter got the
+  `PatrolHelicopter` subtype and NPC damage scaling, and **every minicopter spawn
+  registered as a "BaseHelicopter" PvP event**, flipping nearby players into
+  `AtPvpEvent`. The `"BaseHelicopter"` event name in config is unchanged.
+- **Event-tracker proximity used the spawn point.** Tracked Bradley / patrol heli /
+  cargo ship positions were recorded once at spawn, so the PvP-event context stayed at
+  the spawn location (often the map edge) instead of following the event. Proximity
+  now uses the entity's live position; `/pdg events` shows live positions too.
+- **Deleted config entries came back on reload.** Default-populated dictionaries
+  (`NpcToPlayerScaling`, `BuildingGradeMultipliers`, `PerVictimSubtypeScaling`,
+  `TimeOfDayMultipliers`, `RuleMatrix.Contexts`, `ZoneManager.ZoneFlagToContext`) were
+  merged with the built-in defaults on load, so removing a key or context had no
+  effect. They now replace the defaults, as the lists already did since v2.0.1.
+- **A corrupt config was overwritten without a backup.** The warning claimed the old
+  file was kept as `.jsonError`, but nothing was copied. It is now saved to
+  `oxide/config/PVEDamageGuard.jsonError` before defaults are written.
+- `/pdg reload` that enables the rule matrix now seeds the event tracker with
+  already-spawned events instead of waiting for the next spawn.
+- `/pdg scale` and `/pdg test fire` parse numbers culture-invariantly (servers with
+  a comma-decimal locale rejected `0.5`).
 
 ### Security
-- Release is code-signed: a detached OpenPGP signature (`PVEDamageGuard.cs.asc`) and the public
-  key (`gjdunga.asc`) are attached and verifiable.
+- Discord webhook posts set `allowed_mentions: { parse: [] }`. Log lines include
+  player display names, so a player named `@everyone` could ping the whole guild.
+
+### Changed
+- Rule matrix rules are parsed once on load / edit instead of on every damage event.
+  The hook no longer re-normalizes every rule key and re-parses the action string per
+  hit. Matching semantics (case- and whitespace-insensitive keys) are unchanged.
+- Removed dead code: `StatsRecordPvpDamageTaken`, `CacheInvalidate`,
+  `BuildPlaceholderTabContent`, the unused `Lang` params argument, and three
+  copy-pasted list-dedupe blocks (now one helper).
 
 ## Links
 

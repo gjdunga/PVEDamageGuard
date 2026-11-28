@@ -107,7 +107,7 @@ Requires the ZoneManager plugin to be installed. PVEDamageGuard auto-detects Zon
 
 ### Event Tracker
 
-Watches for `BradleyAPC`, `BaseHelicopter`, and `CargoShip` entities. When any is within `RadiusMeters` of the victim, the configured `TriggerContext` is activated:
+Watches for `BradleyAPC`, `BaseHelicopter`, and `CargoShip` entities. When any is within `RadiusMeters` of the victim's position, the configured `TriggerContext` is activated. Proximity is measured against each event's *current* position, so it follows the heli or cargo ship as it moves. The `BaseHelicopter` event name is kept for config compatibility; it matches the patrol helicopter only, never player minicopters or scrap helis:
 
 ```jsonc
 "ContextProviders": {
